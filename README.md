@@ -47,6 +47,23 @@ if (variant.name === 'blue') {
 }
 ```
 
+## Dynamic configuration (experimental)
+
+Enterprise servers can serve dynamic configurations from `/api/client/dynamic-configs`. The SDK polls them on their own interval, separately from flags, so frequent flag changes never re-download your configurations. Enable it with `experimentalDynamicConfig` and read a value with `getDynamicConfig`, which always needs a fallback:
+
+```js
+const unleash = await startUnleash({
+  url: 'https://<your-unleash-instance>/api/',
+  appName: 'my-node-name',
+  customHeaders: { Authorization: '<your-backend-token>' },
+  experimentalDynamicConfig: { refreshInterval: 60_000 },
+});
+
+const routing = unleash.getDynamicConfig('llm-routing', { properties: { region: 'eu' } }, { model: 'sonnet' });
+```
+
+`getDynamicConfig` returns the fallback until configurations are loaded (wait for the `dynamicConfigReady` event if you need them before serving traffic) or when the configuration is unknown. Configurations are backed up and can be bootstrapped (`experimentalDynamicConfig.bootstrap`) like flags, and the versions served are reported with the usual metrics. See `src/dynamic-config/DECISIONS.md` for the design.
+
 ## Contributing
 
 ### Local development

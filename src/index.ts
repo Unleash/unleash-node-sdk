@@ -9,6 +9,7 @@ import { Unleash } from './unleash';
 import type { UnleashConfig } from './unleash-config';
 import { defaultVariant, PayloadType, Variant } from './variant';
 
+export type { DynamicConfigOptions } from './dynamic-config';
 export { UnleashMetricClient } from './impact-metrics/metric-client';
 // exports
 export { Strategy } from './strategy/index';
@@ -43,6 +44,10 @@ export async function startUnleash(options: UnleashConfig): Promise<Unleash> {
 
 export function isEnabled(name: Name, context: Context = {}, fallbackValue?: boolean): boolean {
   return instance ? instance.isEnabled(name, context, fallbackValue) : !!fallbackValue;
+}
+
+export function getDynamicConfig<T>(name: string, context: Context = {}, fallbackValue: T): T {
+  return instance ? instance.getDynamicConfig(name, context, fallbackValue) : fallbackValue;
 }
 
 export function destroy() {

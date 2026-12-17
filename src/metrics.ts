@@ -31,10 +31,16 @@ interface VariantBucket {
   [s: string]: number;
 }
 
+/** Times each version of a configuration was served, keyed by version. */
+interface DynamicConfigBucket {
+  [version: string]: number;
+}
+
 interface Bucket {
   start: Date;
   stop?: Date;
   toggles: { [s: string]: { yes: number; no: number; variants: VariantBucket } };
+  dynamicConfigs: { [s: string]: DynamicConfigBucket };
 }
 
 declare var Bun:
@@ -349,6 +355,25 @@ export default class Metrics extends EventEmitter {
     this.emit(UnleashEvents.CountVariant, name, variantName);
   }
 
+  countDynamicConfig(name: string, version: number): void {
+    if (this.disabled) {
+      return;
+    }
+    this.increaseDynamicConfigCounter(name, version, 1);
+    this.emit(UnleashEvents.CountDynamicConfig, name, version);
+  }
+
+  private increaseDynamicConfigCounter(name: string, version: number | string, inc = 1): void {
+    if (inc === 0) {
+      return;
+    }
+    if (!this.bucket.dynamicConfigs[name]) {
+      this.bucket.dynamicConfigs[name] = {};
+    }
+    const versions = this.bucket.dynamicConfigs[name];
+    versions[version] = (versions[version] ?? 0) + inc;
+  }
+
   private increaseCounter(name: string, enabled: boolean, inc = 1): void {
     if (inc === 0) {
       return;
@@ -367,7 +392,10 @@ export default class Metrics extends EventEmitter {
   }
 
   private bucketIsEmpty(): boolean {
-    return Object.keys(this.bucket.toggles).length === 0;
+    return (
+      Object.keys(this.bucket.toggles).length === 0 &&
+      Object.keys(this.bucket.dynamicConfigs).length === 0
+    );
   }
 
   private createBucket(): Bucket {
@@ -375,6 +403,7 @@ export default class Metrics extends EventEmitter {
       start: new Date(),
       stop: undefined,
       toggles: {},
+      dynamicConfigs: {},
     };
   }
 
@@ -383,7 +412,12 @@ export default class Metrics extends EventEmitter {
   }
 
   createMetricsData(impactMetrics: CollectedMetric[]): MetricsData {
-    const bucket = { ...this.bucket, stop: new Date() };
+    const { dynamicConfigs, ...rest } = this.bucket;
+    // dynamicConfigs is sent only when something was served, so servers unaware of it see the old shape
+    const bucket: Bucket =
+      Object.keys(dynamicConfigs).length > 0
+        ? { ...rest, dynamicConfigs, stop: new Date() }
+        : ({ ...rest, stop: new Date() } as Bucket);
     this.resetBucket();
 
     const base: MetricsData = {
@@ -420,6 +454,12 @@ export default class Metrics extends EventEmitter {
 
       Object.keys(toggle.variants).forEach((variant) => {
         this.increaseVariantCounter(toggleName, variant, toggle.variants[variant]);
+      });
+    });
+
+    Object.entries(bucket.dynamicConfigs ?? {}).forEach(([configName, versions]) => {
+      Object.entries(versions).forEach(([version, count]) => {
+        this.increaseDynamicConfigCounter(configName, version, count);
       });
     });
   }
