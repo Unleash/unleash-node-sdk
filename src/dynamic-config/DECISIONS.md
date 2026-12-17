@@ -50,10 +50,17 @@ that do not know it keep receiving the report they expect. Serving a
 configuration counts nothing in `bucket.toggles`: a configuration is not a
 flag and should not appear in flag metrics.
 
-## 5. Configurations have their own ready event
+## 5. `ready` and `synchronized` cover configurations, no new events
 
-`ready` and `synchronized` describe flags only, and `startUnleash` resolves
-on them. `dynamicConfigReady` fires once configurations are usable, whether
-they came from the backup, a bootstrap or the server, so an application that
-needs a configuration before serving traffic waits for that event.
-`dynamicConfigChanged` fires only when data is applied, not for a backup load.
+When dynamic configuration is enabled, `ready` fires once flags and
+configurations both have data from any source, and `synchronized` once both
+have been fetched from the server, so `startUnleash` waits for both. There is
+no separate event: every event added to an SDK has to be mirrored across all
+SDKs and can never be removed, and the only real need here is a way to wait
+until configurations are usable.
+
+The price is startup coupling: an opted-in application whose configuration
+endpoint is unavailable does not become ready, and a slow configuration
+response delays flag availability at boot. We accept that: an application
+that asked for configurations is not ready without them. After startup the
+two poll loops stay independent.

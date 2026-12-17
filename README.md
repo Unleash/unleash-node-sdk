@@ -62,7 +62,7 @@ const unleash = await startUnleash({
 const routing = unleash.getDynamicConfig('llm-routing', { properties: { region: 'eu' } }, { model: 'sonnet' });
 ```
 
-`getDynamicConfig` returns the fallback until configurations are loaded (wait for the `dynamicConfigReady` event if you need them before serving traffic) or when the configuration is unknown. Configurations are backed up and can be bootstrapped (`experimentalDynamicConfig.bootstrap`) like flags, and the versions served are reported with the usual metrics. See `src/dynamic-config/DECISIONS.md` for the design.
+When enabled, `ready` and `synchronized` wait for configurations as well as flags, so after `startUnleash` both are available. `getDynamicConfig` returns the fallback before that, and when the configuration is unknown. Configurations are backed up and can be bootstrapped (`experimentalDynamicConfig.bootstrap`) like flags, and the versions served are reported with the usual metrics. See `src/dynamic-config/DECISIONS.md` for the design.
 
 ## Contributing
 

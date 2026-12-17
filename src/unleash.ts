@@ -54,6 +54,12 @@ export class Unleash extends EventEmitter {
 
   private dynamicConfigReady: boolean = false;
 
+  private dynamicConfigSynchronized: boolean = false;
+
+  private repositoryReady: boolean = false;
+
+  private repositorySynchronized: boolean = false;
+
   private metrics: Metrics;
 
   protected staticContext: StaticContext;
@@ -154,10 +160,8 @@ export class Unleash extends EventEmitter {
       });
 
     this.repository.on(UnleashEvents.Ready, () => {
-      this.ready = true;
-      process.nextTick(() => {
-        this.emit(UnleashEvents.Ready);
-      });
+      this.repositoryReady = true;
+      this.checkReady();
     });
 
     this.repository.on(UnleashEvents.Error, (err) => {
@@ -171,12 +175,8 @@ export class Unleash extends EventEmitter {
 
     this.repository.on(UnleashEvents.Changed, (data) => {
       this.emit(UnleashEvents.Changed, data);
-
-      // Only emit the fully synchronized event the first time.
-      if (!this.synchronized) {
-        this.synchronized = true;
-        process.nextTick(() => this.emit(UnleashEvents.Synchronized));
-      }
+      this.repositorySynchronized = true;
+      this.checkSynchronized();
     });
 
     // setup client
@@ -215,7 +215,7 @@ export class Unleash extends EventEmitter {
       });
       this.dynamicConfigRepository.on(UnleashEvents.Ready, () => {
         this.dynamicConfigReady = true;
-        process.nextTick(() => this.emit(UnleashEvents.DynamicConfigReady));
+        this.checkReady();
       });
       this.dynamicConfigRepository.on(UnleashEvents.Error, (err) => {
         err.message = `Unleash Dynamic Config Repository error: ${err.message}`;
@@ -224,10 +224,9 @@ export class Unleash extends EventEmitter {
       this.dynamicConfigRepository.on(UnleashEvents.Warn, (msg) =>
         this.emit(UnleashEvents.Warn, msg),
       );
-      this.dynamicConfigRepository.on(UnleashEvents.Changed, (data) => {
-        // the repository is ready as soon as it has data; its Ready event only follows on the next tick
-        this.dynamicConfigReady = true;
-        this.emit(UnleashEvents.DynamicConfigChanged, data);
+      this.dynamicConfigRepository.on(UnleashEvents.Changed, () => {
+        this.dynamicConfigSynchronized = true;
+        this.checkSynchronized();
       });
       this.dynamicConfigClient = new Client(this.dynamicConfigRepository, supportedStrategies);
       this.dynamicConfigClient.on(UnleashEvents.Error, (err) =>
@@ -269,9 +268,6 @@ export class Unleash extends EventEmitter {
 
     this.metrics.on(UnleashEvents.Count, (name, enabled) => {
       this.emit(UnleashEvents.Count, name, enabled);
-    });
-    this.metrics.on(UnleashEvents.CountDynamicConfig, (name, version) => {
-      this.emit(UnleashEvents.CountDynamicConfig, name, version);
     });
     this.metrics.on(UnleashEvents.Registered, (payload) => {
       this.emit(UnleashEvents.Registered, payload);
@@ -338,6 +334,24 @@ export class Unleash extends EventEmitter {
 
   isSynchronized() {
     return this.synchronized;
+  }
+
+  // ready and synchronized cover dynamic configurations too, when they are enabled
+  private checkReady(): void {
+    const dynamicConfigReady = !this.dynamicConfigRepository || this.dynamicConfigReady;
+    if (!this.ready && this.repositoryReady && dynamicConfigReady) {
+      this.ready = true;
+      process.nextTick(() => this.emit(UnleashEvents.Ready));
+    }
+  }
+
+  private checkSynchronized(): void {
+    const dynamicConfigSynchronized =
+      !this.dynamicConfigRepository || this.dynamicConfigSynchronized;
+    if (!this.synchronized && this.repositorySynchronized && dynamicConfigSynchronized) {
+      this.synchronized = true;
+      process.nextTick(() => this.emit(UnleashEvents.Synchronized));
+    }
   }
 
   async start(): Promise<void> {
@@ -444,10 +458,10 @@ export class Unleash extends EventEmitter {
       );
       return fallbackValue;
     }
-    if (!this.dynamicConfigReady) {
+    if (!this.ready) {
       this.emit(
         UnleashEvents.Warn,
-        `Unleash dynamic configurations have not been loaded yet. getDynamicConfig('${name}') defaulted to fallback`,
+        `Unleash has not been initialized yet. getDynamicConfig('${name}') defaulted to fallback`,
       );
       return fallbackValue;
     }

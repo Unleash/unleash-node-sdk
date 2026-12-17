@@ -79,7 +79,7 @@ const unleashWithConfigs = (url: string, options: Record<string, unknown> = {}) 
   });
 
 const dynamicConfigsLoaded = (unleash: Unleash) =>
-  new Promise<void>((resolve) => unleash.once(UnleashEvents.DynamicConfigChanged, () => resolve()));
+  new Promise<void>((resolve) => unleash.once(UnleashEvents.Synchronized, () => resolve()));
 
 afterEach(() => nock.cleanAll());
 
@@ -148,20 +148,25 @@ test('getDynamicConfig falls back for an unknown configuration and for a flag, w
   unleash.destroy();
 });
 
-test('getDynamicConfig falls back with a warning until configurations are loaded, even when flags are', async () => {
+test('ready and synchronized wait for configurations as well as flags', async () => {
   const url = getUrl();
   nock(url).get('/client/features').reply(200, flagFeatures);
   nock(url).get('/client/dynamic-configs').delay(200).reply(200, dynamicConfigFeatures);
   const unleash = unleashWithConfigs(url);
   const warnings: string[] = [];
   unleash.on(UnleashEvents.Warn, (message) => warnings.push(message));
-  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Synchronized, resolve));
+  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Changed, resolve));
 
-  expect(unleash.isEnabled('feature')).toBe(true);
   expect(unleash.getDynamicConfig('llm-routing', {}, { model: 'fallback' })).toEqual({
     model: 'fallback',
   });
   expect(warnings).toEqual([expect.stringContaining("getDynamicConfig('llm-routing')")]);
+
+  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Synchronized, resolve));
+  expect(unleash.isEnabled('feature')).toBe(true);
+  expect(unleash.getDynamicConfig('llm-routing', {}, { model: 'fallback' })).toEqual({
+    model: 'sonnet',
+  });
   unleash.destroy();
 });
 
@@ -288,12 +293,12 @@ test('configurations are backed up under their own key and restored before the n
     storageProvider: flagStorage,
     experimentalDynamicConfig: { storageProvider: dynamicConfigStorage },
   });
-  await new Promise<void>((resolve) => second.once(UnleashEvents.DynamicConfigReady, resolve));
+  await new Promise<void>((resolve) => second.once(UnleashEvents.Ready, resolve));
   expect(second.getDynamicConfig('llm-routing', {}, {})).toEqual({ model: 'sonnet' });
   second.destroy();
 });
 
-test('dynamicConfigReady fires once configurations are usable, also when they come only from the backup', async () => {
+test('ready fires once configurations are usable, also when they come only from the backup', async () => {
   const url = getUrl();
   const dynamicConfigStorage = new InMemStorageProvider();
   await dynamicConfigStorage.set('foo-dynamic-configs', dynamicConfigFeatures);
@@ -303,12 +308,11 @@ test('dynamicConfigReady fires once configurations are usable, also when they co
     experimentalDynamicConfig: { storageProvider: dynamicConfigStorage },
   });
   unleash.on(UnleashEvents.Warn, () => {});
-  let changed = 0;
-  unleash.on(UnleashEvents.DynamicConfigChanged, () => changed++);
-  await new Promise<void>((resolve) => unleash.once(UnleashEvents.DynamicConfigReady, resolve));
+  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Ready, resolve));
 
   expect(unleash.getDynamicConfig('llm-routing', {}, {})).toEqual({ model: 'sonnet' });
-  expect(changed).toBe(0);
+  expect(unleash.isEnabled('feature')).toBe(true);
+  expect(unleash.isSynchronized()).toBe(false);
   unleash.destroy();
 });
 
@@ -324,8 +328,7 @@ test('configurations default to the flag storage provider under their own key, w
     experimentalDynamicConfig: { bootstrapOverride: false },
   });
   unleash.on(UnleashEvents.Warn, () => {});
-  await new Promise<void>((resolve) => unleash.once(UnleashEvents.DynamicConfigReady, resolve));
-  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Synchronized, resolve));
+  await new Promise<void>((resolve) => unleash.once(UnleashEvents.Ready, resolve));
 
   expect(unleash.getDynamicConfig('llm-routing', {}, {})).toEqual({ model: 'sonnet' });
   expect(await storage.get('foo')).toMatchObject({ features: [flag] });

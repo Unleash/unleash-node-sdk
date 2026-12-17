@@ -360,7 +360,6 @@ export default class Metrics extends EventEmitter {
       return;
     }
     this.increaseDynamicConfigCounter(name, version, 1);
-    this.emit(UnleashEvents.CountDynamicConfig, name, version);
   }
 
   private increaseDynamicConfigCounter(name: string, version: number | string, inc = 1): void {
