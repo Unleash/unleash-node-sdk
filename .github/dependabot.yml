@@ -8,7 +8,7 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    versioning-strategy: increase
+    versioning-strategy: increase-if-neccessary
     # Keep production minor updates separate from updates eligible for auto-merge.
     # Major updates stay in individual PRs for review.
     groups:
