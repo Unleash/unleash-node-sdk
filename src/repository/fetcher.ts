@@ -24,6 +24,8 @@ export interface CommonFetchingOptions {
 
 export interface PollingFetchingOptions extends CommonFetchingOptions {
   refreshInterval: number;
+  /** Endpoint to poll relative to url; replaces the features/delta endpoint and its query parameters. */
+  path?: string;
   tags?: Array<TagFilter>;
   customHeadersFunction?: CustomHeadersFunction;
   mode: Mode;

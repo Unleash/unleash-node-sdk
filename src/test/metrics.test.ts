@@ -829,3 +829,38 @@ test('sendMetrics should not include impactMetrics field when empty', async () =
   expect(Boolean(capturedBody && 'impactMetrics' in capturedBody)).toBe(false);
   expect(scope.isDone()).toBe(true);
 });
+
+test('countDynamicConfig reports each served version per configuration, and dynamicConfigs is left out when nothing was served', () => {
+  // @ts-expect-error
+  const metrics = new Metrics({ url: getUrl(), metricsInterval: 50 });
+
+  const withoutConfigs = metrics.createMetricsData([]);
+  expect('dynamicConfigs' in withoutConfigs.bucket).toBe(false);
+
+  metrics.countDynamicConfig('llm-routing', 3);
+  metrics.countDynamicConfig('llm-routing', 3);
+  metrics.countDynamicConfig('llm-routing', 4);
+  metrics.countDynamicConfig('timeouts', 1);
+
+  const { bucket } = metrics.createMetricsData([]);
+  expect(bucket.dynamicConfigs).toEqual({
+    'llm-routing': { '3': 2, '4': 1 },
+    timeouts: { '1': 1 },
+  });
+  expect(bucket.toggles).toEqual({});
+});
+
+test('a bucket holding only config counts is sent, and restored when the send fails', async () => {
+  const url = getUrl();
+  nock(url).post(metricsUrl).reply(500, '');
+  // @ts-expect-error
+  const metrics = new Metrics({ url, metricsInterval: 50 });
+  metrics.on('warn', () => {});
+  metrics.countDynamicConfig('llm-routing', 3);
+
+  await metrics.sendMetrics();
+  metrics.stop();
+
+  // @ts-expect-error bucket isn't a known key
+  expect(metrics.bucket.dynamicConfigs).toEqual({ 'llm-routing': { '3': 1 } });
+});

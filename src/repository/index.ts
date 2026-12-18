@@ -39,6 +39,10 @@ export interface RepositoryOptions {
   connectionId: string;
   projectName?: string;
   refreshInterval: number;
+  /** Endpoint to poll relative to url. Defaults to the client features (or delta) endpoint. */
+  path?: string;
+  /** Key the backup is stored under. Defaults to appName. */
+  storageKey?: string;
   timeout?: number;
   headers?: CustomHeaders;
   customHeadersFunction?: CustomHeadersFunction;
@@ -64,6 +68,8 @@ export default class Repository extends EventEmitter implements EventEmitter {
   private bootstrapOverride: boolean;
 
   private storageProvider: StorageProvider<ClientFeaturesResponse>;
+
+  private storageKey: string;
 
   private ready: boolean = false;
 
@@ -98,6 +104,8 @@ export default class Repository extends EventEmitter implements EventEmitter {
     connectionId,
     projectName,
     refreshInterval = 15_000,
+    path,
+    storageKey,
     timeout,
     headers,
     customHeadersFunction,
@@ -117,6 +125,7 @@ export default class Repository extends EventEmitter implements EventEmitter {
     this.bootstrapProvider = bootstrapProvider;
     this.bootstrapOverride = bootstrapOverride;
     this.storageProvider = storageProvider;
+    this.storageKey = storageKey ?? appName;
     this.segments = new Map();
 
     this.fetcher = new AdaptiveFetcher({
@@ -125,6 +134,7 @@ export default class Repository extends EventEmitter implements EventEmitter {
       instanceId,
       connectionId,
       refreshInterval,
+      path,
       timeout,
       headers,
       customHeadersFunction,
@@ -173,7 +183,7 @@ export default class Repository extends EventEmitter implements EventEmitter {
 
   async loadBackup(): Promise<void> {
     try {
-      const content = await this.storageProvider.get(this.appName);
+      const content = await this.storageProvider.get(this.storageKey);
 
       if (this.ready) {
         return;
@@ -229,7 +239,7 @@ export default class Repository extends EventEmitter implements EventEmitter {
       segments: [...this.segments.values()],
     };
 
-    await this.storageProvider.set(this.appName, clientFeatureResponse);
+    await this.storageProvider.set(this.storageKey, clientFeatureResponse);
   }
 
   private applyFeatureResponse(response: ApiResponse): void {
