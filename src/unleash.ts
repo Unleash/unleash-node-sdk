@@ -2,6 +2,12 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import Client, { type Name } from './client';
 import type { Context } from './context';
+import {
+  DEFAULT_DYNAMIC_CONFIG_REFRESH_INTERVAL,
+  DYNAMIC_CONFIG_PATH,
+  dynamicConfigStorageKey,
+  resolveDynamicConfig,
+} from './dynamic-config';
 import { type ImpressionEvent, UnleashEvents } from './events';
 import type { EnhancedFeatureInterface, FeatureInterface } from './feature';
 import {
@@ -42,6 +48,18 @@ export class Unleash extends EventEmitter {
 
   protected client: Client;
 
+  private dynamicConfigRepository?: RepositoryInterface;
+
+  private dynamicConfigClient?: Client;
+
+  private dynamicConfigReady: boolean = false;
+
+  private dynamicConfigSynchronized: boolean = false;
+
+  private repositoryReady: boolean = false;
+
+  private repositorySynchronized: boolean = false;
+
   private metrics: Metrics;
 
   protected staticContext: StaticContext;
@@ -81,6 +99,7 @@ export class Unleash extends EventEmitter {
     disableAutoStart = false,
     skipInstanceCountWarning = false,
     experimentalMode = { type: 'polling', format: 'full' },
+    experimentalDynamicConfig,
     sdkFlavor,
     sdkFlavorVersion,
   }: UnleashConfig) {
@@ -141,10 +160,8 @@ export class Unleash extends EventEmitter {
       });
 
     this.repository.on(UnleashEvents.Ready, () => {
-      this.ready = true;
-      process.nextTick(() => {
-        this.emit(UnleashEvents.Ready);
-      });
+      this.repositoryReady = true;
+      this.checkReady();
     });
 
     this.repository.on(UnleashEvents.Error, (err) => {
@@ -158,12 +175,8 @@ export class Unleash extends EventEmitter {
 
     this.repository.on(UnleashEvents.Changed, (data) => {
       this.emit(UnleashEvents.Changed, data);
-
-      // Only emit the fully synchronized event the first time.
-      if (!this.synchronized) {
-        this.synchronized = true;
-        process.nextTick(() => this.emit(UnleashEvents.Synchronized));
-      }
+      this.repositorySynchronized = true;
+      this.checkSynchronized();
     });
 
     // setup client
@@ -173,6 +186,53 @@ export class Unleash extends EventEmitter {
     this.client.on(UnleashEvents.Impression, (e: ImpressionEvent) =>
       this.emit(UnleashEvents.Impression, e),
     );
+
+    if (experimentalDynamicConfig) {
+      this.dynamicConfigRepository = new Repository({
+        url: unleashUrl,
+        path: DYNAMIC_CONFIG_PATH,
+        storageKey: dynamicConfigStorageKey(appName),
+        appName,
+        instanceId: unleashInstanceId,
+        connectionId: unleashConnectionId,
+        refreshInterval:
+          experimentalDynamicConfig.refreshInterval ?? DEFAULT_DYNAMIC_CONFIG_REFRESH_INTERVAL,
+        headers: customHeaders,
+        customHeadersFunction,
+        timeout,
+        httpOptions,
+        bootstrapProvider: resolveBootstrapProvider(
+          experimentalDynamicConfig.bootstrap ?? {},
+          appName,
+          unleashInstanceId,
+        ),
+        bootstrapOverride: experimentalDynamicConfig.bootstrapOverride,
+        mode: { type: 'polling', format: 'full' },
+        storageProvider:
+          experimentalDynamicConfig.storageProvider ||
+          storageProvider ||
+          new FileStorageProvider(backupPath),
+      });
+      this.dynamicConfigRepository.on(UnleashEvents.Ready, () => {
+        this.dynamicConfigReady = true;
+        this.checkReady();
+      });
+      this.dynamicConfigRepository.on(UnleashEvents.Error, (err) => {
+        err.message = `Unleash Dynamic Config Repository error: ${err.message}`;
+        this.emit(UnleashEvents.Error, err);
+      });
+      this.dynamicConfigRepository.on(UnleashEvents.Warn, (msg) =>
+        this.emit(UnleashEvents.Warn, msg),
+      );
+      this.dynamicConfigRepository.on(UnleashEvents.Changed, () => {
+        this.dynamicConfigSynchronized = true;
+        this.checkSynchronized();
+      });
+      this.dynamicConfigClient = new Client(this.dynamicConfigRepository, supportedStrategies);
+      this.dynamicConfigClient.on(UnleashEvents.Error, (err) =>
+        this.emit(UnleashEvents.Error, err),
+      );
+    }
 
     this.metrics = new Metrics({
       disableMetrics,
@@ -231,6 +291,14 @@ export class Unleash extends EventEmitter {
       repository: undefined,
       customHeadersFunction: undefined,
       storageProvider: undefined,
+      experimentalDynamicConfig: config.experimentalDynamicConfig && {
+        ...config.experimentalDynamicConfig,
+        storageProvider: undefined,
+        bootstrap: config.experimentalDynamicConfig.bootstrap && {
+          ...config.experimentalDynamicConfig.bootstrap,
+          bootstrapProvider: undefined,
+        },
+      },
     };
     const configSignature = generateHashOfConfig(cleanConfig);
     if (Unleash.instance) {
@@ -268,14 +336,37 @@ export class Unleash extends EventEmitter {
     return this.synchronized;
   }
 
+  // ready and synchronized cover dynamic configurations too, when they are enabled
+  private checkReady(): void {
+    const dynamicConfigReady = !this.dynamicConfigRepository || this.dynamicConfigReady;
+    if (!this.ready && this.repositoryReady && dynamicConfigReady) {
+      this.ready = true;
+      process.nextTick(() => this.emit(UnleashEvents.Ready));
+    }
+  }
+
+  private checkSynchronized(): void {
+    const dynamicConfigSynchronized =
+      !this.dynamicConfigRepository || this.dynamicConfigSynchronized;
+    if (!this.synchronized && this.repositorySynchronized && dynamicConfigSynchronized) {
+      this.synchronized = true;
+      process.nextTick(() => this.emit(UnleashEvents.Synchronized));
+    }
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
-    await Promise.all([this.repository.start(), this.metrics.start()]);
+    await Promise.all([
+      this.repository.start(),
+      this.dynamicConfigRepository?.start(),
+      this.metrics.start(),
+    ]);
   }
 
   destroy() {
     this.repository.stop();
+    this.dynamicConfigRepository?.stop();
     this.metrics.stop();
     Unleash.instance = undefined;
     Unleash.configSignature = undefined;
@@ -352,6 +443,36 @@ export class Unleash extends EventEmitter {
     this.count(name, variant.feature_enabled || false);
 
     return variant;
+  }
+
+  /**
+   * Experimental: the value of a dynamic configuration for the given context.
+   * Returns the fallback when `experimentalDynamicConfig` is not set, until configurations are
+   * loaded, when the configuration is unknown, or when its value cannot be read. Never throws.
+   */
+  getDynamicConfig<T>(name: string, context: Context = {}, fallbackValue: T): T {
+    if (!this.dynamicConfigClient) {
+      this.emit(
+        UnleashEvents.Warn,
+        `Dynamic configuration is not enabled, set experimentalDynamicConfig. getDynamicConfig('${name}') defaulted to fallback`,
+      );
+      return fallbackValue;
+    }
+    if (!this.ready) {
+      this.emit(
+        UnleashEvents.Warn,
+        `Unleash has not been initialized yet. getDynamicConfig('${name}') defaulted to fallback`,
+      );
+      return fallbackValue;
+    }
+    const enhancedContext = { ...this.staticContext, ...context };
+    const variant = this.dynamicConfigClient.forceGetVariant(name, enhancedContext);
+    const resolved = resolveDynamicConfig(variant);
+    if (!resolved) {
+      return fallbackValue;
+    }
+    this.metrics.countDynamicConfig(name, resolved.version);
+    return resolved.value as T;
   }
 
   getFeatureToggleDefinition(toggleName: string): FeatureInterface | undefined {

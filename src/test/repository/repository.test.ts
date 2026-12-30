@@ -2258,3 +2258,33 @@ test('SSE parse error forces full rehydration without Last-Event-ID', async () =
   // no last event id is explicitly requesting a full hydration
   expect(thirdReqHeaders['last-event-id']).toBeUndefined();
 });
+
+test('a repository given a path polls that path without the features query parameters and backs up under its storage key', async () => {
+  const url = 'http://unleash-test-path.app';
+  const feature = { name: 'cfg', enabled: true, strategies: [{ name: 'default' }] };
+  nock(url)
+    .get('/client/dynamic-configs')
+    .reply(200, { features: [feature] });
+  const storageProvider = new InMemStorageProvider<ClientFeaturesResponse>();
+
+  const repo = newRepository({
+    url,
+    appName,
+    instanceId,
+    connectionId,
+    projectName: 'ignored-for-configs',
+    path: './client/dynamic-configs',
+    storageKey: `${appName}-dynamic-configs`,
+    refreshInterval: 10_000,
+    bootstrapProvider: new DefaultBootstrapProvider({}, appName, instanceId),
+    storageProvider,
+    mode: { type: 'polling', format: 'full' },
+  });
+  await repo.start();
+
+  expect(repo.getToggle('cfg')).toEqual(feature);
+  expect(await storageProvider.get(appName)).toBeUndefined();
+  expect(await storageProvider.get(`${appName}-dynamic-configs`)).toMatchObject({
+    features: [feature],
+  });
+});

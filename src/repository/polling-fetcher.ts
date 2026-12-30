@@ -3,7 +3,7 @@ import { UnleashEvents } from '../events';
 import { parseApiResponse } from '../feature';
 import { get } from '../request';
 import type { TagFilter } from '../tags';
-import getUrl from '../url-utils';
+import getUrl, { resolveUrl } from '../url-utils';
 import type { FetcherInterface, PollingFetchingOptions } from './fetcher';
 
 export class PollingFetcher extends EventEmitter implements FetcherInterface {
@@ -122,13 +122,15 @@ export class PollingFetcher extends EventEmitter implements FetcherInterface {
       if (this.options.tags) {
         mergedTags = this.mergeTagsToStringArray(this.options.tags);
       }
-      const url = getUrl(
-        this.options.url,
-        this.options.projectName,
-        this.options.namePrefix,
-        mergedTags,
-        this.options.mode,
-      );
+      const url = this.options.path
+        ? resolveUrl(this.options.url, this.options.path)
+        : getUrl(
+            this.options.url,
+            this.options.projectName,
+            this.options.namePrefix,
+            mergedTags,
+            this.options.mode,
+          );
 
       const headers = this.options.customHeadersFunction
         ? await this.options.customHeadersFunction()

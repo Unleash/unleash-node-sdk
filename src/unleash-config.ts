@@ -1,3 +1,4 @@
+import type { DynamicConfigOptions } from './dynamic-config';
 import type { ClientFeaturesResponse } from './feature';
 import type { CustomHeaders, CustomHeadersFunction } from './headers';
 import type { HttpOptions } from './http-options';
@@ -34,6 +35,8 @@ export interface UnleashConfig {
   disableAutoStart?: boolean;
   skipInstanceCountWarning?: boolean;
   experimentalMode?: Mode;
+  /** Experimental: poll dynamic configurations on their own interval and serve them with getConfig. */
+  experimentalDynamicConfig?: DynamicConfigOptions;
   sdkFlavor?: string;
   sdkFlavorVersion?: string;
 }
